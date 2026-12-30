@@ -112,3 +112,6 @@ To test Redis before deploying, put the same `REDIS_URL` in your local `.env`.
   site can pick any sample customer.
 - Policy search is simple keyword matching over four short documents.
 - Refunds are recorded only; no payment is made.
+## Project Status
+
+Initial version completed and tested successfully.
