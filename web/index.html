@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Customer Support</title>
+<style>
+:root{--bg:#fdfdfc;--side:#f7f6f3;--ink:#1f1e1c;--muted:#75726b;--line:#e4e2dc;--bubble:#f0efeb}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.6 system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;height:100vh;height:100dvh}
+aside{width:250px;flex:none;background:var(--side);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:12px}
+aside h1{font:600 21px Georgia,serif;margin:0 0 6px}
+aside label{font-size:13px;color:var(--muted)}
+aside a{margin-top:auto;color:var(--ink);text-decoration:none;padding:8px 10px;border-radius:8px}
+aside a:hover,button:hover:enabled{background:var(--bubble)}
+select,button{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+select{width:100%}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+header{padding:14px 20px;border-bottom:1px solid var(--line);font-weight:500}
+#log{flex:1;overflow:auto;padding:20px}
+.m{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 auto 18px;max-width:720px}
+.user{width:fit-content;max-width:min(560px,85%);margin-right:max(0px,calc((100% - 720px)/2));background:var(--bubble);padding:10px 16px;border-radius:14px}
+footer{padding:0 20px 14px}
+#status,#form,footer p{max-width:720px;margin-left:auto;margin-right:auto}
+#status{color:var(--muted);font-size:13px;min-height:24px}
+#form{display:flex;gap:8px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:8px;box-shadow:0 4px 16px rgba(0,0,0,.05)}
+#msg{flex:1;min-width:0;border:0;outline:0;font:inherit;padding:8px 10px;background:transparent}
+#form:focus-within{border-color:#b9b6ad}
+footer p{text-align:center;color:var(--muted);font-size:12px;margin-top:8px;margin-bottom:0}
+@media(max-width:700px){body{flex-direction:column}aside{width:auto;border-right:0;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;padding:10px}aside h1,aside label{display:none}select{width:auto}aside a{margin-top:0}}
+</style></head><body>
+<aside>
+  <h1>Support Desk</h1>
+  <button id="new">+ New chat</button>
+  <label for="who">Demo customer</label>
+  <select id="who" aria-label="Customer"></select>
+  <a href="/staff">Staff approvals</a>
+</aside>
+<main>
+  <header>Customer Support</header>
+  <div id="log"></div>
+  <footer>
+    <div id="status"></div>
+    <form id="form"><input id="msg" maxlength="1000" placeholder="Ask about an order, refund or policy" autocomplete="off"><button id="send">Send</button></form>
+    <p>Demo project with sample data.</p>
+  </footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const key = () => "thread-" + $("who").value;
+const newId = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+const mem = {};
+function threadId(fresh) {
+  let id = mem[key()];
+  try { id = id || localStorage.getItem(key()); } catch {}
+  if (fresh || !id) id = newId();
+  mem[key()] = id;
+  try { localStorage.setItem(key(), id); } catch {}
+  return id;
+}
+async function api(url, options) {
+  const r = await fetch(url, options);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+  return data;
+}
+let waiting = false, busy = false, shown = "";
+function lock() { $("send").disabled = $("who").disabled = $("new").disabled = busy; if (waiting) $("send").disabled = true; }
+function render(d) {
+  const next = JSON.stringify(d.messages);
+  if (next !== shown) {
+    shown = next;
+    $("log").replaceChildren(...d.messages.map(m => {
+      const e = document.createElement("div"); e.className = "m " + m.role; e.textContent = m.text; return e; }));
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+  waiting = !!d.pending;
+  $("status").textContent = waiting
+    ? `Waiting for staff approval: ${d.pending.action.replace("_", " ")} (order ${d.pending.order_id})`
+    : d.agent ? "Handled by " + d.agent.replace("_", " ") : "";
+  lock();
+}
+async function refresh() {
+  if (busy) return;
+  const id = threadId(), who = $("who").value;
+  try {
+    const d = await api(`/api/thread/${id}?customer_id=${who}`);
+    if (!busy && id === threadId() && who === $("who").value) render(d);
+  } catch (e) { $("status").textContent = e.message; }
+}
+$("form").onsubmit = async ev => {
+  ev.preventDefault();
+  const message = $("msg").value.trim();
+  if (!message || busy || waiting) return;
+  busy = true; lock(); $("status").textContent = "Working...";
+  try {
+    const d = await api("/api/chat", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({customer_id: $("who").value, thread_id: threadId(), message})});
+    $("msg").value = ""; busy = false; render(d);
+  } catch (e) { busy = false; lock(); $("status").textContent = e.message; }
+};
+$("who").onchange = () => { shown = ""; render({messages: []}); refresh(); };
+$("new").onclick = () => { threadId(true); shown = ""; render({messages: []}); };
+(async () => {
+  const list = await api("/api/customers");
+  for (const [id, name] of Object.entries(list)) $("who").add(new Option(`${name} (${id})`, id));
+  refresh(); setInterval(() => { if (waiting) refresh(); }, 4000);
+})();
+</script></body></html>

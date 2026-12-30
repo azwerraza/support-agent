@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Staff Approvals</title>
+<style>
+:root{--bg:#fdfdfc;--card:#fff;--ink:#1f1e1c;--muted:#75726b;--accent:#1f1e1c;--line:#e4e2dc}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:720px;margin:0 auto;padding:20px}h1{font-size:22px;margin:0 0 4px}p{color:var(--muted);margin:0 0 14px}
+a{color:var(--accent)}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+input,select,button{font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+button:hover:enabled{background:#15803d;color:#fff;border-color:#15803d;transition:.2s}
+button:enabled,select,a{cursor:pointer}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:180px}
+#log{height:52vh;overflow:auto}.m{white-space:pre-wrap;padding:9px 13px;border-radius:12px;margin:6px 0;max-width:85%;width:fit-content}
+.user{background:var(--accent);color:#fff;margin-left:auto}.assistant{background:#eceefa}
+#status{color:var(--muted);min-height:22px;margin:6px 0}
+</style></head><body><main>
+<h1>Staff Approvals</h1>
+<p>Refunds and cancellations wait here for a decision. <a href="/">Customer chat</a></p>
+<form class="row card" id="form"><input id="pw" type="password" placeholder="Staff password" aria-label="Staff password"><button>Load requests</button></form>
+<div id="status"></div><div id="list"></div>
+<h1>Add order</h1>
+<p>Create a new order for a sample customer. Enter the staff password above first.</p>
+<form class="card" id="add">
+  <div class="row">
+    <select id="customer" aria-label="Customer"></select>
+    <input id="item" placeholder="Item name" maxlength="80" required>
+    <input id="amount" type="number" min="1" max="1000000" placeholder="Amount (Rs.)" required>
+  </div>
+  <div class="row" style="margin-top:8px;align-items:center">
+    <select id="state" aria-label="Status"><option>processing</option><option>shipped</option><option>delivered</option></select>
+    <label>Days since delivery <input id="days" type="number" min="0" max="365" value="0" style="min-width:0;width:90px;flex:none"></label>
+    <label><input id="final" type="checkbox" style="min-width:0;flex:none"> Final sale</label>
+    <button>Add order</button>
+  </div>
+  <p id="added" style="margin:10px 0 0"></p>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
+async function api(url, options = {}) {
+  options.headers = {...options.headers, "X-Staff-Password": $("pw").value};
+  const r = await fetch(url, options);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+  return data;
+}
+async function load() {
+  try {
+    const items = Object.entries(await api("/api/staff/pending"));
+    $("status").textContent = items.length ? "" : "No pending requests.";
+    $("list").replaceChildren(...items.map(([thread_id, p]) => {
+      const card = el("div", ""); card.className = "card";
+      card.append(el("b", `${p.action.replace("_", " ")}: order ${p.order_id}`),
+        el("p", `${p.item}, Rs. ${p.amount}, customer ${p.customer_id}${p.reason ? ". Reason: " + p.reason : ""}`));
+      const note = el("input", ""); note.placeholder = "Note (optional)";
+      const row = el("div", ""); row.className = "row"; row.append(note);
+      for (const [label, approved] of [["Approve", true], ["Reject", false]]) {
+        const b = el("button", label); if (!approved) b.className = "alt";
+        b.onclick = async () => {
+          row.querySelectorAll("button").forEach(x => x.disabled = true);
+          try {
+            await api("/api/staff/decision", {method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({thread_id, tool_call_id: p.tool_call_id, approved, note: note.value})});
+            await load();
+          } catch (e) { await load(); $("status").textContent = e.message; }
+        };
+        row.append(b);
+      }
+      card.append(row); return card;
+    }));
+  } catch (e) { $("status").textContent = e.message; $("list").replaceChildren(); }
+}
+$("form").onsubmit = ev => { ev.preventDefault(); load(); };
+fetch("/api/customers").then(r => r.json()).then(list => {
+  for (const [id, name] of Object.entries(list)) $("customer").add(new Option(`${name} (${id})`, id));
+});
+$("add").onsubmit = async ev => {
+  ev.preventDefault();
+  try {
+    const d = await api("/api/staff/orders", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({customer_id: $("customer").value, item: $("item").value.trim(),
+        amount: Number($("amount").value), status: $("state").value,
+        days_since_delivery: Number($("days").value), final_sale: $("final").checked})});
+    $("added").textContent = `Order ${d.order_id} added for ${$("customer").selectedOptions[0].text}.`;
+    $("item").value = $("amount").value = "";
+  } catch (e) { $("added").textContent = e.message; }
+};
+</script></main></body></html>
